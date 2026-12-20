@@ -103,6 +103,31 @@ active configured pool fails closed; no public fallback is added. A
 configured target is not a guarantee of runner availability or the exact
 GitHub-hosted image build scheduled by GitHub.
 
+## V9 CI quality architecture
+
+CI remains credential-free for Azure and independent of deployment. The
+existing selection resolver installs Python dependencies and discovers tracked
+modules; the same job validates configuration, versions, State-writer policy
+and the offline runtime. Formatting/lint and secret scanning run independently
+of discovery. Heavy Python, Terraform root, module and infrastructure tests
+still wait for all mandatory preflight checks.
+
+The matrix is derived from repository changes on pull requests and pushes;
+scheduled/manual runs request the full tracked-module inventory. All locked
+Terraform roots, both Python suites, scanners and native saved-plan rejection
+remain required. Python dependencies use the existing requirements file and
+GitHub package caching; no protected configuration, State, plan or Terraform
+plugin directories are cached by this change. Python test output is buffered
+on success and replayed on failure. Live deployment logs are not filtered.
+
+The summary lists actual job results and selected module paths. Empty module
+selection may skip only on push/pull_request. A skipped mandatory phase,
+invalid inventory, or missing/failed/cancelled selected module result fails
+the gate. Keep the existing required check context `CI Summary / Quality Gate`
+and job ID `ci-success`. The governance bootstrap now references the displayed
+context; existing incompatible rulesets require separately authorized review.
+This update never invokes the governance bootstrap or changes live protection.
+
 ## Dynamic scopes, regions, instances, and dependencies
 
 The resolver discovers fragments recursively. A resource is identified by its
@@ -187,3 +212,53 @@ modules, then applies registry dependencies. A manual dispatch can scope a
 request to tenant, one registered workload scope, or all, and can filter by
 domain, region, and component. Selection does not override the registry or
 make a disabled resource eligible.
+
+
+## V10 enterprise governance and execution architecture
+
+The existing tenant and workload domains retain their registry bindings.
+Tenant-wide Azure Resource Manager governance uses the isolated
+`stacks/governance` root and `modules/platform/tenant-governance`. It is not
+a workload domain and must not be added to the routine selection registry.
+Management group policy and role inheritance, existing subscription
+placement, and the State backend exceptions must be reviewed before a
+privileged operator changes that hierarchy. The existing `platform` module
+retains its legacy assignments and subscription Defender pricing addresses.
+
+The template describes an optional CAF-aligned hierarchy with stable lowercase
+group keys, configurable friendly display names, explicit parent keys and
+up to six hierarchy levels below the tenant root. No subscription is moved by
+default. Built-in policy and initiative IDs are catalog references; custom
+definitions and initiatives are native Terraform resources. Assignments,
+exemptions and remediations are independently configurable. New private
+configuration is validated before privileged use. Never place tenant or
+subscription IDs in the tracked template.
+
+Routine CD uses one dynamic route map and three dependency wave calls:
+Foundation, Tenant Services and Workloads. Each wave creates a PLAN matrix;
+all selected Plans must succeed before its APPLY matrix. A later wave
+requires success of every selected predecessor. The existing leaf workflows
+retain their job workflow references, environment approvals, permissions,
+State queues, plan/attestation checks and runner routing. The controller
+checks both wave outcomes and actual selected leaf executions. GitHub may
+still display skipped wave entries or nested matrices; execution security
+takes precedence over hiding steps. Bootstrap remains an alternate operation
+of the existing CD entry point. Governance is deliberately not a routine
+deployment operation.
+
+Naming remains semantic and ASCII English: scope/domain names come from the
+registry; stable resource keys use lowercase kebab-case; workflow names use
+CI, CD, Ops and Terraform prefixes. Use display names rather than renaming
+existing instances or State keys. Each YAML header identifies its owning
+domain. Shared fragments may be read by additional roots without duplicating
+ownership. New optional services require a disabled-by-default configuration,
+clear description of effects and cost, and validation of references.
+
+### V10.1 Landing Zone segmentation
+
+The optional Governance template includes CAF Platform, Landing Zones (Corp,
+Online, Local), Sandboxes, Decommissioned and the configurable Sovereign
+branch (Confidential Corp, Confidential Online, Public). The module supports
+organization prefixes and explicit Azure IDs, retaining logical instance keys.
+Sovereignty initiatives are opt-in and assigned by workload classification,
+not indiscriminately to a shared parent. See the tenant-governance module README.

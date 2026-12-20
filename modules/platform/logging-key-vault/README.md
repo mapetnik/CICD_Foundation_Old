@@ -1,25 +1,21 @@
-# logging-key-vault
+# Logging and Key Vault
 
-Central Log Analytics workspace and a shared Key Vault, the always-on
-platform prerequisites consumed by `stacks/02-platform-core`.
+Creates the central Log Analytics workspace and shared Key Vault when platform
+logging is explicitly enabled. The calling stack owns the resource group.
 
-## Why a module (and not inline resources)
+## Configuration
 
-Prior to the v3 restructure, these two resources lived inline in
-`stacks/02-platform-core/main.tf`. Every other topic in the repo is
-composed from a `modules/*` building block, so this module is a
-lift-and-shift of that same logic into the standard shape (`main.tf`,
-`variables.tf`, `outputs.tf`, `versions.tf`, `tests/`) described in
-[docs/module-implementation-guide.md](/docs/module-implementation-guide.md).
-No resource arguments changed.
+Use `scopes/<scope>/platform/monitoring.yaml` under `platform_ops.logging`.
+The default templates leave logging disabled. The workspace retention, workspace
+name and Key Vault name can be configured independently.
 
-## Inputs / Outputs
+## Inputs and outputs
 
-See [variables.tf](./variables.tf) and [outputs.tf](./outputs.tf).
+See [variables.tf](./variables.tf) and [outputs.tf](./outputs.tf). Names are
+resolved by the calling stack using the existing naming contract.
 
-## Consumers
+## Consumer
 
-- `stacks/02-platform-core` - the only current caller. Other stacks read
-  `log_analytics_workspace_id` via `terraform_remote_state` (e.g.
-  `stacks/04-lz-modern-workplace-infra`'s AVD host pool diagnostic
-  setting), not by calling this module a second time.
+`stacks/platform` calls this module and exposes IDs for the consumers that
+explicitly read platform State. No resource names or arguments are changed by
+this documentation update.

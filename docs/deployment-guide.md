@@ -57,7 +57,7 @@ reconciliation remains a workflow failure. No subscription-level mutation
 rights, alternate identities or production approval exceptions are introduced.
 
 The deployment graph uses concise phase labels and compact scope/domain
-matrix keys. Deployment Preparation resolves runner targets once; reusable
+matrix keys. Resolve & Validate resolves runner targets once; reusable
 PLAN and APPLY jobs consume the same route. Drift uses the same routing
 contract. The existing dependency waves, protected environments, role
 separation and State writer queues are unchanged. GitHub may still show
@@ -219,3 +219,72 @@ State migration have been handled.
 
 The controller is the source of rollout order. Bootstrap numbers are script
 order only; they do not define Terraform dependencies.
+
+
+## V10 privileged tenant governance
+
+The routine CD workflow still accepts every existing operation, scope,
+profile, region, component and risk input. It delegates to a common wave
+workflow; PLAN and APPLY are still separate security contexts. A successful
+PLAN-only run does not grant APPLY authorization. Dispatch a fresh run for
+APPLY, not a rerun. Keep production approvals and the cutover gate unchanged.
+
+Before enabling deployment after the V10 merge, verify the existing main
+Quality Gate, run a fresh TEST single-domain PLAN, and confirm the nested
+producer workflow attestation and expected OIDC claims. Then review a fresh
+TEST APPLY with the existing approval policy. Confirm convergence and only
+then assess broader deployment. Neither the ZIP nor the merge authorizes
+live Azure changes.
+
+### Governance operator procedure (not a routine CI/CD operation)
+
+1. Read the actual tenant Management Group hierarchy, inherited Azure Policy
+   assignments, subscription placement and backend protection requirements.
+   Map existing groups by their actual IDs and parent relationships.
+2. Copy the disabled template `scopes/tenant/governance/governance.yaml` to an
+   ignored operator file such as `values/governance.yaml`. Populate only
+   approved targets; keep other entries disabled. Run
+   `python scripts/validate-governance.py values/governance.yaml`.
+3. Separately authorize the operator using narrowly scoped Azure RBAC/PIM.
+   Do not grant management-group or policy mutation permissions to the
+   routine PLAN/APPLY, provisioner or workload State identities. Use an
+   isolated governance storage account and the dedicated
+   `governance-state` container, with Entra data authentication, versioning,
+   soft delete and native State locking. No routine identity may access it.
+   The new key is `governance/tenant.tfstate`; no existing key is migrated.
+4. Initialize the isolated root with the approved backend configuration,
+   exact Terraform 1.9.5 and checked-in provider lock. Supply explicit
+   tenant and provider subscription IDs and the absolute path to the
+   operator template through Terraform variables. Set
+   `authorize_governance=true` only for the authorized operator session.
+   Leave subscription association and remediation authorizations false
+   unless those specific operations have been independently approved.
+5. Produce and review a fresh saved Terraform plan using native locking.
+   Do not use shared-key auth, force-unlock, auto-approval, a reused plan or
+   an existing workload backend. Review inherited scope, policy effects,
+   private endpoint and backend connectivity, identity permissions, and
+   any resource replacements. Apply the exact reviewed plan only while
+   authorization remains valid. Verify hierarchy, compliance and State
+   after the operation.
+6. For remediation, first establish the assignment identity. Independently
+   verify only the required scoped RBAC, set `rbac_verified=true` in the
+   operator configuration, and authorize remediation separately. The module
+   never creates role assignments or starts remediation by default.
+
+The governance root has no automatic GitHub dispatch, bootstrap, OIDC
+federation or workload State registration. Terraform authorization variables
+are not substitutes for Azure RBAC or external approval. Policy enforcement
+can affect existing resources and incur costs through policy-created
+services. Do not activate enforcement until the impact is assessed. A
+managed group or assignment is protected from accidental destruction;
+retirement or adoption of an existing Terraform-managed object requires
+separate approval and a reviewed migration.
+
+### V10.1 existing Landing Zone onboarding
+
+Set private management group IDs or an organization ID prefix before enabling
+objects. For existing groups use existing=true and verify the actual parent.
+Keep all subscription association switches false unless a separately approved
+move has been reviewed for inherited RBAC and policy effects. The template
+ships with sovereign assignments disabled and enforcement off. Review the
+example approved region list and current policy parameters before activation.

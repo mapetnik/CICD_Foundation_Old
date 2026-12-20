@@ -2,6 +2,60 @@
 
 Author: Sebastian Staszek
 
+## V10.1 - CAF and Sovereign Landing Zone Segmentation
+
+- Expand optional governance templates with Local, Decommissioned, Sandboxes
+  and a configurable Sovereign parent with Confidential Corp, Confidential
+  Online and Public.
+- Support six native management group levels, stable logical keys, optional
+  organization prefixes and explicit Azure IDs with duplicate validation.
+- Add Microsoft global and confidential sovereignty initiative references and
+  disabled per-archetype assignments; keep Public outside sovereign enforcement.
+- Preserve existing state bindings and privileged authorization boundaries;
+  document existing-group onboarding and subscription move restrictions.
+- Correct the allowed-locations initiative parameter contract and extend tests.
+
+## V10 - Enterprise Governance and Deployment Consolidation
+
+- Add an optional tenant governance root with a dedicated State key and
+  container, isolated from existing registry bindings and routine OIDC roles.
+  Declare management group hierarchy and explicit subscription placement,
+  built-in policy catalog, custom definitions and initiatives, scoped
+  assignments, expiring exemptions and separately authorized remediation.
+  All new Azure objects are disabled by default; no live bootstrap,
+  subscription moves or role assignments are performed.
+- Consolidate six duplicated deployment matrix entry points into three
+  dependency waves through one reusable workflow. Preserve the complete
+  PLAN-before-APPLY barrier, existing leaf workflow paths, protected
+  environments, artifact attestation and State writer concurrency.
+- Verify concrete leaf job results in the deployment summary; a missing,
+  duplicate or skipped mandatory execution cannot report success. Reuse
+  existing resolver output and reject reruns before matrix execution.
+- Standardize policy names, templates and comments; correct outdated domain
+  headers and module documentation without changing existing YAML values,
+  Terraform addresses or Azure resource names.
+- Integrate offline governance template validation into the existing QC gate
+  and add native mocked plans and regression tests. Retain all V9 CI changes.
+
+## V9 - CI Quality and Security optimization
+
+- Consolidate change discovery and configuration into one job using the
+  existing resolver checkout and Python installation. Start independent
+  format/lint and secret checks in parallel; keep heavy tests behind preflight.
+- Use concise CI job names while retaining the existing required
+  `CI Summary / Quality Gate` check name and workflow path.
+- Use the reviewed Python setup action and dependency file cache for independent
+  Python/Terraform validation jobs. Keep installation and version checks.
+- Buffer successful unittest output, retaining failure diagnostics. Run the
+  real saved-plan rejection regression separately on the exact Terraform
+  binary instead of repeating all mocked secure-rollout tests.
+- Fail the quality gate for incomplete mandatory checks or inconsistent
+  module selection. List selected modules dynamically; only empty change-based
+  module matrices may skip. Manual/scheduled checks keep full module coverage.
+- Restrict write permissions to existing scanner jobs; align the bootstrap
+  governance check context with the unchanged displayed gate name. Do not
+  automatically modify repository protection or any Azure configuration.
+
 ## V8 - Deployment orchestration and naming optimization
 
 - Resolve runner routing once in the existing deployment and drift selectors;

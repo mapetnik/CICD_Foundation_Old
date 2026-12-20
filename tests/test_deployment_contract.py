@@ -32,22 +32,146 @@ from plan_manifest import strict_json, validate_manifest
 
 
 class DeploymentContractTest(unittest.TestCase):
+    def test_governance_template_is_dormant_and_separate_from_routine_bindings(self):
+        from runpy import run_path
+        validate = run_path(str(ROOT / "scripts/validate-governance.py"))["validate"]
+        document = yaml.safe_load((ROOT / "scopes/tenant/governance/governance.yaml").read_text(encoding="ascii"))
+        validate(document)
+        self.assertFalse(document["governance"]["enabled"])
+        self.assertNotIn("governance", STACKS)
+        self.assertTrue(all("governance" not in bindings for bindings in environment_registry()["bindings"].values()))
+        config = document["governance"]
+        config["enabled"] = True
+        config["management_groups"]["enabled"] = True
+        config["policies"]["enabled"] = True
+        for group in config["management_groups"]["groups"].values():
+            group["enabled"] = True
+        for section in ("catalog", "definitions", "initiatives", "assignments"):
+            for item in config["policies"][section].values():
+                item["enabled"] = True
+        validate(document)
+        for modify, error in (
+            (lambda g: g["management_groups"]["groups"]["platform"].update(parent="corporate"), "parent"),
+            (lambda g: g["management_groups"]["groups"]["platform"].update(parent="connectivity"), "cyclic"),
+            (lambda g: g["policies"]["assignments"]["resource-baseline"].update(policy="missing"), "policy"),
+            (lambda g: g["policies"]["catalog"].update({"audit-cost-center": {"enabled": False, "definition_id": g["policies"]["catalog"]["allowed-locations"]["definition_id"]}}), "duplicate"),
+            (lambda g: g["policies"]["remediations"].update({"remediate": {"enabled": True, "assignment": "resource-baseline", "rbac_verified": False}}), "remediation"),
+            (lambda g: g["policies"]["exemptions"].update({"exception": {"enabled": True, "assignment": "resource-baseline", "category": "Waiver", "description": "Review", "expires_on": "2000-01-01T00:00:00Z"}}), "expired"),
+        ):
+            with self.subTest(error=error):
+                candidate = deepcopy(document)
+                modify(candidate["governance"])
+                with self.assertRaisesRegex(ValueError, error):
+                    validate(candidate)
+
+    def test_governance_caf_sovereign_group_ids_and_optional_depth(self):
+        from runpy import run_path
+        validate = run_path(str(ROOT / "scripts/validate-governance.py"))["validate"]
+        document = yaml.safe_load((ROOT / "scopes/tenant/governance/governance.yaml").read_text(encoding="ascii"))
+        hierarchy = document["governance"]["management_groups"]
+        groups = hierarchy["groups"]
+        self.assertEqual(len(groups), 16)
+        self.assertEqual(groups["decommissioned"]["parent"], "organization")
+        self.assertEqual(groups["local"]["parent"], "landing-zones")
+        self.assertEqual(groups["confidential-corp"]["parent"], "sovereign")
+        self.assertEqual(groups["confidential-online"]["level"], 4)
+        self.assertFalse(any(group["enabled"] for group in groups.values()))
+        hierarchy["id_prefix"] = "fixture"
+        groups["organization"].update(id="existing-root", existing=True)
+        for key, parent, level in (("nested", "confidential-corp", 5), ("leaf", "nested", 6)):
+            groups[key] = dict(enabled=False, existing=False, display_name=key, parent=parent, level=level)
+        validate(document)
+        for update, error in (
+            ({"id": "fixture-platform"}, "duplicate"),
+            ({"id": "INVALID ID"}, "invalid"),
+            ({"level": 7}, "level"),
+            ({"parent": "leaf"}, "cyclic"),
+        ):
+            candidate = deepcopy(document)
+            candidate["governance"]["management_groups"]["groups"]["nested"].update(update)
+            with self.assertRaisesRegex(ValueError, error):
+                validate(candidate)
+        assignments = document["governance"]["policies"]["assignments"]
+        self.assertEqual({a["target"] for a in assignments.values() if a["policy"].startswith("sovereignty-")},
+                         {"corp", "online", "confidential-corp", "confidential-online"})
+        self.assertTrue(all(not a["enabled"] and not a["enforce"] for a in assignments.values()))
+
+    def test_quality_gate_requires_full_checks_and_valid_dynamic_module_inventory(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="ascii"))
+        jobs = workflow["jobs"]
+        gate = jobs["ci-success"]
+        self.assertEqual(gate["name"], "CI Summary / Quality Gate")
+        self.assertEqual(set(gate["needs"]), set(jobs) - {"ci-success"})
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertNotIn("preflight-configuration", jobs)
+        required = {"ci-controller", "preflight-format", "preflight-secrets"}
+        for name in ("technical-python", "technical-roots", "technical-modules", "security-infrastructure"):
+            self.assertEqual(set(jobs[name]["needs"]), required)
+        discovery = jobs["ci-controller"]["steps"]
+        self.assertTrue(any("validate-domain-config.sh" in step.get("run", "") for step in discovery))
+        self.assertTrue(any("state_writer_inventory.py" in step.get("run", "") for step in discovery))
+        self.assertTrue(any("runtime_validation_fixture.py" in step.get("run", "") for step in discovery))
+        self.assertEqual(jobs["technical-modules"]["strategy"]["matrix"]["module"],
+                         "${{ fromJSON(needs.ci-controller.outputs.modules) }}")
+        bootstrap = (ROOT / "bootstrap/03-setup-github-repo.sh").read_text(encoding="ascii")
+        self.assertIn('"contexts": ["CI Summary / Quality Gate"]', bootstrap)
+        self.assertNotIn('"contexts": ["ci-success"]', bootstrap)
+
+        source = gate["steps"][0]["run"]
+        results = {name: {"result": "success"} for name in gate["needs"]}
+        scenarios = [
+            ("pull_request", [], "0", "skipped", {}, True),
+            ("push", [], "0", "skipped", {}, True),
+            ("schedule", ["modules/network/example"], "1", "success", {}, True),
+            ("workflow_dispatch", ["modules/avd/example"], "1", "success", {}, True),
+            ("schedule", [], "0", "skipped", {}, False),
+            ("workflow_dispatch", [], "0", "skipped", {}, False),
+            ("pull_request", ["modules/network/example"], "1", "skipped", {}, False),
+            ("pull_request", [], "0", "success", {}, False),
+            ("push", [], "1", "skipped", {}, False),
+            ("push", [], "", "skipped", {}, False),
+            ("push", ["outside/example"], "1", "success", {}, False),
+            ("push", ["modules/x", "modules/x"], "2", "success", {}, False),
+            ("push", [], "0", "skipped", {"technical-roots": {"result": "skipped"}}, False),
+            ("push", [], "0", "skipped", {"preflight-secrets": {"result": "failure"}}, False),
+            ("push", [], "0", "skipped", {"technical-python": {"result": "cancelled"}}, False),
+            ("push", [], "0", "skipped", {"ci-controller": {"result": "skipped"}}, False),
+            ("push", ["modules/x"], "1", "failure", {}, False),
+        ]
+        for event, modules, count, module_result, overrides, expected in scenarios:
+            with self.subTest(event=event, modules=modules, module_result=module_result, overrides=overrides):
+                needs = dict(results, **{"technical-modules": {"result": module_result}}, **overrides)
+                with tempfile.TemporaryDirectory() as directory:
+                    summary = Path(directory) / "summary.md"
+                    env = dict(os.environ, NEEDS=json.dumps(needs), MODULE_COUNT=count,
+                               MODULES=json.dumps(modules), EVENT=event, MODULE_REASON="fixture",
+                               GITHUB_STEP_SUMMARY=str(summary))
+                    run = subprocess.run(["bash", "-c", source], env=env, text=True, capture_output=True)
+                    self.assertEqual(run.returncode == 0, expected, run.stderr)
+                    self.assertIn(f"| Quality gate | **{'success' if expected else 'failed'}** |",
+                                  summary.read_text(encoding="ascii"))
+
     def test_deployment_workflow_uses_registry_waves_and_domain_matrices(self):
         workflow = yaml.safe_load(
             (ROOT / ".github/workflows/deploy.yml").read_text(encoding="ascii")
         )
         jobs = workflow["jobs"]
-        expected = {
-            "foundation-plan", "foundation-apply", "tenant-plan-2", "tenant-apply-2",
-            "azure-plan-2", "azure-apply-2",
-        }
-        self.assertTrue(expected.issubset(jobs))
+        expected = {"foundation", "tenant-services", "workloads"}
+        self.assertEqual(set(jobs), expected | {"preflight", "preparation", "summary"})
         for name in expected:
-            self.assertIn("matrix", jobs[name]["strategy"])
+            self.assertEqual(jobs[name]["uses"], "./.github/workflows/terraform-wave.yml")
+            self.assertNotIn("strategy", jobs[name])
             self.assertNotIn("${{", jobs[name]["name"])
-            self.assertEqual(jobs[name]["with"]["stack"], "${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].domain }}")
-            self.assertEqual(jobs[name]["with"]["runner_target"],
-                             "${{ toJSON(fromJSON(needs.preflight.outputs.requests)[matrix.request].runner_target) }}")
+        wave = yaml.safe_load((ROOT / ".github/workflows/terraform-wave.yml").read_text(encoding="ascii"))["jobs"]
+        self.assertEqual(set(wave), {"plan", "apply"})
+        self.assertEqual(wave["apply"]["needs"], "plan")
+        self.assertIn("needs.plan.result == 'success'", wave["apply"]["if"])
+        for operation in ("plan", "apply"):
+            self.assertEqual(wave[operation]["strategy"]["matrix"]["request"], "${{ fromJSON(inputs.selection) }}")
+            self.assertEqual(wave[operation]["with"]["stack"], "${{ fromJSON(inputs.requests)[matrix.request].domain }}")
+            self.assertEqual(wave[operation]["with"]["runner_target"],
+                             "${{ toJSON(fromJSON(inputs.requests)[matrix.request].runner_target) }}")
+            self.assertEqual(wave[operation]["uses"], f"./.github/workflows/terraform-{operation}.yml")
         for operation in ("plan", "apply"):
             child = yaml.safe_load(
                 (ROOT / f".github/workflows/terraform-{operation}.yml").read_text(encoding="ascii")
@@ -93,6 +217,41 @@ class DeploymentContractTest(unittest.TestCase):
                 else:
                     self.assertEqual(json.loads(values["foundation"]), ["test/network"])
                     self.assertEqual(requests["test/network"]["runner_target"], "ubuntu-latest")
+
+    def test_wave_summary_requires_each_concrete_leaf(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/deploy.yml").read_text(encoding="ascii"))
+        script = 'gh() { printf "%s\\n" "$MOCK_JOBS"; }\n' + workflow["jobs"]["summary"]["steps"][0]["run"]
+        needs = {
+            "preflight": {"result": "success", "outputs": {
+                "foundation": '["test/network"]', "tenant_dependent": "[]", "azure_dependent": "[]",
+                "requests": '{"test/network":{}}',
+            }},
+            "foundation": {"result": "success"},
+            "tenant-services": {"result": "skipped"},
+            "workloads": {"result": "skipped"},
+            "preparation": {"result": "skipped"},
+        }
+        def job(role, result="success"):
+            return {"name": f"Foundation / {role} (test/network) / test / network / {role}",
+                    "conclusion": result, "started_at": None, "completed_at": None}
+        scenarios = [
+            ("apply", [job("Plan"), job("Apply")], True),
+            ("apply", [job("Plan"), job("Apply", "skipped")], False),
+            ("apply", [job("Plan")], False),
+            ("apply", [job("Plan"), job("Plan"), job("Apply")], False),
+            ("plan", [job("Plan")], True),
+        ]
+        for operation, jobs, success in scenarios:
+            with self.subTest(operation=operation, jobs=jobs), tempfile.TemporaryDirectory() as directory:
+                summary = Path(directory) / "summary.md"
+                env = dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), GITHUB_SHA="a" * 40,
+                           GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REPOSITORY="example/repo",
+                           GITHUB_RUN_ID="1", OPERATION=operation, SCOPE="test", DOMAINS='["network"]',
+                           PROFILE="configured", REGION="all", COMPONENT="all", BLOCKED_REASON="",
+                           PREPARATION_STATUS="", NEEDS=json.dumps(needs), MOCK_JOBS=json.dumps({"jobs": jobs}))
+                run = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+                self.assertEqual(run.returncode == 0, success, run.stderr)
+                self.assertIn(f"| Overall | **{'success' if success else 'failed'}** |", summary.read_text(encoding="ascii"))
 
     def test_preparation_summary_distinguishes_authorization_handoff(self):
         workflow = yaml.safe_load(
@@ -169,7 +328,7 @@ class DeploymentContractTest(unittest.TestCase):
 
     def test_all_bindings_and_root_backend_keys(self):
         roots = ROOT / "stacks"
-        self.assertEqual({path.name for path in roots.iterdir() if path.is_dir()}, set(STACKS))
+        self.assertEqual({path.name for path in roots.iterdir() if path.is_dir()}, set(STACKS) | {"governance"})
         expected = {
             ("tenant", "identity"): ("prod", "00-tenant-identity-sec.tfstate"),
             ("tenant", "security"): ("prod", "security.tfstate"),

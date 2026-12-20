@@ -70,49 +70,49 @@ jobs:
       REGION: ${{ inputs.region }}
       COMPONENT: ${{ inputs.component }}
     steps:
-      - name: Require an authorized cutover and role configuration
+      - name: Verify Cutover & Identity
         env:
           READY: ${{ vars.SECURE_TERRAFORM_CUTOVER_READY }}
         run: |
           [[ "$READY" == true && "$EXPECTED_ROLE_CLIENT_ID" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]
           [[ "$EXPECTED_REPOSITORY_ID" == "$GITHUB_REPOSITORY_ID" ]]
           [[ "$EXPECTED_REPOSITORY_OWNER_ID" == "$GITHUB_REPOSITORY_OWNER_ID" ]]
-      - name: Checkout exact commit
+      - name: Checkout Commit
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Install execution Python
+      - name: Setup Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: "3.12"
-      - name: Install execution dependencies
-        run: python -m pip install -r scripts/ci-requirements.txt
-      - name: Block routine execution of enabled PIM
+      - name: Install Dependencies & Validate Privileges
         run: |
+          set -euo pipefail
+          python -m pip install -r scripts/ci-requirements.txt
           enabled=$(python scripts/deployment_contract.py routine-pim-enabled "$SCOPE" "$STACK")
           if [[ "$enabled" == true ]]; then
             echo "::error::Enabled PIM is prohibited on routine PLAN identities; use the separately authorized privileged path."
             exit 1
           fi
-      - name: Install Terraform
+      - name: Setup Terraform
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.9.5
           terraform_wrapper: false
-      - name: Materialize protected scope values
+      - name: Load Protected Configuration
         uses: ./.github/actions/inject-scope-values
         with:
           scope: ${{ inputs.scope }}
           secrets: ${{ toJSON(secrets) }}
-      - name: Create secure workspace
+      - name: Prepare Secure Workspace
         id: workspace
         run: |
           umask 077
           directory=$(mktemp -d "$RUNNER_TEMP/secure-rollout.XXXXXXXX")
           printf 'path=%s\n' "$directory" >> "$GITHUB_OUTPUT"
           printf 'AZURE_CONFIG_DIR=%s/azure\n' "$directory" >> "$GITHUB_ENV"
-      - name: Check the effective GitHub OIDC subject before Azure login
+      - name: Verify OIDC Claims
         env:
           DIRECTORY: ${{ steps.workspace.outputs.path }}
           EXECUTION_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -120,13 +120,13 @@ jobs:
         run: |
           bash scripts/with-scope-values.sh "$SCOPE" claims \
             "$SCOPE" "$STACK" "$REGION" "$COMPONENT" "$DIRECTORY"
-      - name: Authenticate PLAN identity
+      - name: Azure Login / Plan
         uses: ./.github/actions/login-environment
         with:
           environment: ${{ inputs.scope }}
           domain: ${{ inputs.stack }}
           client-id: ${{ vars.ARM_CLIENT_ID_PLAN }}
-      - name: Execute Terraform plan
+      - name: Terraform Plan
         env:
           DIRECTORY: ${{ steps.workspace.outputs.path }}
           EXECUTION_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -148,12 +148,12 @@ jobs:
           else
             exit "$result"
           fi
-      - name: Attest encrypted plan
+      - name: Attest Plan
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
         if: "!inputs.drift"
         with:
           subject-path: ${{ steps.workspace.outputs.path }}/payload.zip.gpg
-      - name: Publish encrypted plan
+      - name: Publish Plan
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: "!inputs.drift"
         id: upload
@@ -162,7 +162,7 @@ jobs:
           path: ${{ steps.workspace.outputs.path }}/payload.zip.gpg
           retention-days: 1
           if-no-files-found: error
-      - name: Remove protected workspace
+      - name: Cleanup
         if: always() && steps.workspace.outputs.path != ''
         env:
           DIRECTORY: ${{ steps.workspace.outputs.path }}

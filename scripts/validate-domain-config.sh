@@ -20,7 +20,8 @@ if [[ $# -gt 0 ]]; then
   scopes=("$2")
   shift 2
   if [[ ${1:-} == --domain ]]; then
-    [[ $# -ge 2 && "$2" =~ ^(identity|security|endpoint|network|platform|services|avd|w365)$ ]] || exit 2
+    [[ $# -ge 2 && "$2" =~ ^[a-z][a-z0-9-]*$ ]] || exit 2
+    python scripts/deployment_contract.py binding "${scopes[0]}" "$2" >/dev/null
     domain="$2"
     shift 2
   fi
@@ -32,6 +33,7 @@ if [[ $# -gt 0 ]]; then
   fi
 fi
 python scripts/scope_values.py --security-gate
+python scripts/validate-governance.py
 lint_dirs=(scopes/tenant)
 for env in "${workload_scopes[@]}"; do
   config_scope=$(python scripts/deployment_contract.py environment "$env" | jq -er '.configuration_scope')

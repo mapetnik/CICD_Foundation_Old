@@ -68,7 +68,7 @@ source "./scripts/verify-live-readiness.sh" test
 class DriftWorkflowTest(unittest.TestCase):
     def test_drift_warns_and_plan_error_fails(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/terraform-plan.yml").read_text(encoding="utf-8"))
-        check = next(step["run"] for step in workflow["jobs"]["execute"]["steps"] if step.get("name") == "Execute Terraform plan")
+        check = next(step["run"] for step in workflow["jobs"]["execute"]["steps"] if step.get("name") == "Terraform Plan")
         for code, expected in ((0, ""), (2, "::warning::"), (1, "::error::")):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as temp:
                 summary = (Path(temp) / "summary").as_posix()
@@ -166,9 +166,9 @@ class DeploymentGateTest(unittest.TestCase):
         self.assertFalse(steps[check].get("continue-on-error", False))
         login = (ROOT / ".github/actions/login-environment/action.yml").read_text(encoding="ascii")
         self.assertLess(login.index("validate-domain-config.sh --scope"), login.index("uses: azure/login@"))
-        self.assertIn("foundation-apply", jobs["tenant-plan-2"]["needs"])
-        self.assertIn("foundation-apply", jobs["azure-plan-2"]["needs"])
-        self.assertIn("tenant-apply-2", jobs["azure-plan-2"]["needs"])
-        self.assertIn("foundation-plan", jobs["foundation-apply"]["needs"])
-        self.assertIn("tenant-plan-2", jobs["tenant-apply-2"]["needs"])
-        self.assertIn("azure-plan-2", jobs["azure-apply-2"]["needs"])
+        self.assertIn("foundation", jobs["tenant-services"]["needs"])
+        self.assertIn("foundation", jobs["workloads"]["needs"])
+        self.assertIn("tenant-services", jobs["workloads"]["needs"])
+        wave = yaml.safe_load((ROOT / ".github/workflows/terraform-wave.yml").read_text(encoding="ascii"))["jobs"]
+        self.assertEqual(wave["apply"]["needs"], "plan")
+        self.assertIn("needs.plan.result == 'success'", wave["apply"]["if"])

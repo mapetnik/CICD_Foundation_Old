@@ -1,5 +1,5 @@
 # ==============================================================================
-# === PROD - SHARED-IMAGES / COMPUTE GALLERY (STACK: platform)               ===
+# === PROD - SHARED-IMAGES / COMPUTE GALLERY (STACK: services)               ===
 # === Purpose: Defines the private Gallery container.                        ===
 # ==============================================================================
 

@@ -145,6 +145,7 @@ class EnvironmentTreeTest(unittest.TestCase):
     def test_existing_state_boundaries(self):
         expected = {
             "identity": "00-tenant-identity-sec.tfstate",
+            "governance": "governance/tenant.tfstate",
             "endpoint": "01-tenant-intune-mgmt.tfstate",
             "security": "security.tfstate",
             "network": "greenfield/network.tfstate",
