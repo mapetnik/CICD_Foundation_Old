@@ -1,6 +1,6 @@
 # ==============================================================================
 # === TEST - PLATFORM-OPS / GOVERNANCE-GUARDRAILS (STACK: platform)          ===
-# === Purpose: Defines governance guardrails settings.                       ===
+# === Purpose: Defines subscription governance and legacy guardrails.        ===
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
@@ -9,6 +9,7 @@
 platform_ops:
   governance:
     enforce: false # Policy enforcement | Options: false, true
+    # Legacy assignments only. New tenant policies use tenant/governance/governance.yaml.
     builtin_guardrails:
       enabled: false # Resource switch | Options: false, true
       management_group_id: null # Governance scope | Options: null or management group ARM ID

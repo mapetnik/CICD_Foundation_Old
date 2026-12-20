@@ -280,14 +280,12 @@ class EnterpriseRolloutTest(unittest.TestCase):
         github = load_config(ROOT / ".github/workflows/deploy.yml")
         self.assertEqual(set(github["on"]["workflow_dispatch"]["inputs"]), {"scope", "stack", "region", "component", "action", "profile", "accept_nonproduction_state_risk", "accept_test_runner_image_update"})
         dispatcher = github["jobs"]
-        plan_jobs = ("foundation-plan", "tenant-plan-2", "azure-plan-2")
-        apply_jobs = ("foundation-apply", "tenant-apply-2", "azure-apply-2")
-        for name in plan_jobs:
-            self.assertEqual(dispatcher[name]["uses"], "./.github/workflows/terraform-plan.yml")
-        for name in apply_jobs:
-            self.assertEqual(dispatcher[name]["uses"], "./.github/workflows/terraform-apply.yml")
-        for name in plan_jobs:
-            self.assertIn("matrix", dispatcher[name]["strategy"])
+        wave = load_config(ROOT / ".github/workflows/terraform-wave.yml")["jobs"]
+        for name in ("foundation", "tenant-services", "workloads"):
+            self.assertEqual(dispatcher[name]["uses"], "./.github/workflows/terraform-wave.yml")
+        for operation in ("plan", "apply"):
+            self.assertEqual(wave[operation]["uses"], f"./.github/workflows/terraform-{operation}.yml")
+            self.assertIn("matrix", wave[operation]["strategy"])
         discovery = next(step["run"] for step in dispatcher["preflight"]["steps"] if step.get("id") == "request")
         self.assertIn("deployment-tiers", discovery)
         self.assertIn("deployment-selection", discovery)

@@ -1,6 +1,6 @@
 # ==============================================================================
-# === TEST - PLATFORM-OPS / GITHUB-RUNNERS (STACK: platform)                 ===
-# === Purpose: Defines github runners settings.                              ===
+# === TEST - SERVICES / GITHUB-RUNNERS (STACK: services)                     ===
+# === Purpose: Defines GitHub runners settings.                              ===
 # ==============================================================================
 
 # ------------------------------------------------------------------------------

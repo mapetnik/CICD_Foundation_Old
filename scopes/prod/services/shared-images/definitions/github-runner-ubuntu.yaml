@@ -1,5 +1,5 @@
 # ==============================================================================
-# === PROD - SHARED-IMAGES / UBUNTU RUNNER IMAGE (STACK: platform)           ===
+# === PROD - SHARED-IMAGES / UBUNTU RUNNER IMAGE (STACK: services)           ===
 # === Purpose: Defines image definitions and their versions.                 ===
 # ==============================================================================
 

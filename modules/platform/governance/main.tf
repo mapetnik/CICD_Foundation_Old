@@ -3,8 +3,8 @@
 # Looked up by display_name rather than hardcoded GUIDs: Azure's built-in
 # policy definitions are global (not customer-managed), so resolving them
 # by name keeps this module working across tenants/clouds without a
-# maintained ID lookup table. Complements modules/gov-policy-guardrails,
-# which handles *custom* policy definitions instead.
+# maintained ID lookup table. Tenant-wide policy configuration is handled
+# separately by modules/platform/tenant-governance.
 data "azurerm_policy_definition" "allowed_locations" {
   count = var.builtin_guardrails.enabled && length(var.builtin_guardrails.allowed_locations) > 0 ? 1 : 0
 

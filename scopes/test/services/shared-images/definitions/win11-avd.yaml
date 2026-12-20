@@ -1,5 +1,5 @@
 # ==============================================================================
-# === TEST - SHARED-IMAGES / WINDOWS AND RUNNER IMAGES (STACK: platform)     ===
+# === TEST - SHARED-IMAGES / WINDOWS AND RUNNER IMAGES (STACK: services)     ===
 # === Purpose: Defines image definitions and their versions.                 ===
 # ==============================================================================
 

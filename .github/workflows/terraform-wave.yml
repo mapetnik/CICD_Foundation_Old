@@ -1,0 +1,72 @@
+name: Terraform / Wave
+
+on:
+  workflow_call:
+    inputs:
+      selection:
+        required: true
+        type: string
+      requests:
+        required: true
+        type: string
+      operation:
+        required: true
+        type: string
+      region:
+        required: true
+        type: string
+      component:
+        required: true
+        type: string
+
+# Retain the all-PLAN-before-any-APPLY barrier within each wave.
+# The leaf workflows own the OIDC subject, State queue and Environment gate.
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan
+    strategy:
+      fail-fast: false
+      matrix:
+        request: ${{ fromJSON(inputs.selection) }}
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
+    uses: ./.github/workflows/terraform-plan.yml
+    secrets: inherit
+    with:
+      runner_target: ${{ toJSON(fromJSON(inputs.requests)[matrix.request].runner_target) }}
+      scope: ${{ fromJSON(inputs.requests)[matrix.request].env }}
+      stack: ${{ fromJSON(inputs.requests)[matrix.request].domain }}
+      region: ${{ inputs.region }}
+      component: ${{ inputs.component }}
+      github_environment: ${{ fromJSON(inputs.requests)[matrix.request].github_plan_environment }}
+      state_writer_queue: ${{ fromJSON(inputs.requests)[matrix.request].state_writer_queue }}
+
+  apply:
+    name: Apply
+    needs: plan
+    if: ${{ !cancelled() && inputs.operation == 'apply' && needs.plan.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        request: ${{ fromJSON(inputs.selection) }}
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+      id-token: write
+    uses: ./.github/workflows/terraform-apply.yml
+    secrets: inherit
+    with:
+      runner_target: ${{ toJSON(fromJSON(inputs.requests)[matrix.request].runner_target) }}
+      scope: ${{ fromJSON(inputs.requests)[matrix.request].env }}
+      stack: ${{ fromJSON(inputs.requests)[matrix.request].domain }}
+      region: ${{ inputs.region }}
+      component: ${{ inputs.component }}
+      github_environment: ${{ fromJSON(inputs.requests)[matrix.request].github_apply_environment }}
+      state_writer_queue: ${{ fromJSON(inputs.requests)[matrix.request].state_writer_queue }}

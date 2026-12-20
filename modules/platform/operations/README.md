@@ -1,7 +1,7 @@
 # operations
 
 Provisions SecOps and observability building blocks for the central Log
-Analytics workspace created in `stacks/02-platform-core`:
+Analytics workspace created in `stacks/platform`:
 
 - `azurerm_monitor_data_collection_rule` resources, one per YAML-defined
   entry, controlling exactly which Windows Event Log channels and
@@ -21,12 +21,13 @@ YAML-driven operations concern, following
 
 ## YAML schema
 
-Configured under `stacks.operations` in `scopes/<environment>.yaml`,
-consumed by `stacks/02-platform-core`:
+Configured under `platform_ops.operations` in `scopes/<scope>/platform/monitoring.yaml`,
+consumed by `stacks/platform`:
 
 ```yaml
-stacks:
+platform_ops:
   operations:
+    enabled: false
     data_collection_rules:
       avd-events:
         description: "Windows Event Log and perf counters from AVD session hosts."
@@ -39,16 +40,15 @@ stacks:
             - "\\Processor Information(_Total)\\% Processor Time"
             - "\\Memory\\Available Bytes"
     sentinel:
-      enabled: true
+      enabled: false
 ```
 
 - `data_collection_rules` - map keyed by a stable short name (e.g.
-  `avd-events`), referenced elsewhere via
-  `stacks.avd.data_collection_rule_key`; every key becomes one
+  `avd-events`); every key becomes one
   `azurerm_monitor_data_collection_rule`. Each entry requires at least one
   `windows_event_log_queries` entry or a `performance_counters` block.
 - `sentinel.enabled` - main switch for Sentinel onboarding; skipped when
-  `false` or when the `stacks.operations` block is absent.
+  `false` or when the `platform_ops.operations` block is absent.
 
 ## Inputs / Outputs
 
@@ -56,10 +56,7 @@ See [variables.tf](./variables.tf) and [outputs.tf](./outputs.tf).
 
 ## Consumers
 
-- `stacks/02-platform-core` - instantiates this module as
-  `module.operations` and exposes `data_collection_rule_ids` for
-  cross-stack consumption.
-- `stacks/04-lz-modern-workplace-infra` - resolves
-  `stacks.avd.data_collection_rule_key` against
-  `data_collection_rule_ids` (via `terraform_remote_state`) and associates
-  the resulting DCR with every AVD session host across all host pools.
+- `stacks/platform` instantiates `module.operations` when both platform
+  logging and operations are enabled.
+- The module exposes DCR IDs; a consuming root must explicitly export or
+  associate them.

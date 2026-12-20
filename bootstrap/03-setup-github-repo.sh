@@ -10,7 +10,7 @@
 #   - 'tenant', 'test', and 'prod' Environments, with Required Reviewers
 #     enforced on 'prod' only
 #   - Branch protection on the default branch, requiring the CI pipeline's
-#     aggregate status check ('ci-success') and a pull request before merge
+#     aggregate status check ('CI Summary / Quality Gate') and a pull request before merge
 #
 # Usage:
 #   ./bootstrap/03-setup-github-repo.sh -o <github-org> -r <github-repo> \
@@ -237,14 +237,14 @@ fi
 
 if [[ ( -z "$WORKLOAD_SCOPE" && "$TEST_ONLY" == false ) || "$CONFIGURE_GOVERNANCE" == true ]]; then
 echo "==> Applying branch protection to '${DEFAULT_BRANCH}'"
-# Targets the 'ci-success' aggregate job in ci.yml rather than the
+# Targets the display name of the 'ci-success' aggregate job in ci.yml rather than the
 # individual lint/security-scan/validate matrix jobs, since matrix job
 # status-check names vary per changed project and can't be pinned reliably.
 gh api --method PUT "repos/${REPO}/branches/${DEFAULT_BRANCH}/protection" --input - <<EOF
 {
   "required_status_checks": {
     "strict": true,
-    "contexts": ["ci-success"]
+    "contexts": ["CI Summary / Quality Gate"]
   },
   "enforce_admins": true,
   "required_pull_request_reviews": {
@@ -273,7 +273,7 @@ if [[ "$CONFIGURE_GOVERNANCE" == true ]]; then
          {type:"pull_request",parameters:{dismiss_stale_reviews_on_push:true,require_code_owner_review:true,
            require_last_push_approval:true,required_approving_review_count:1,required_review_thread_resolution:true}},
          {type:"required_status_checks",parameters:{strict_required_status_checks_policy:true,
-           required_status_checks:[{context:"ci-success"}]}}]}' |
+           required_status_checks:[{context:"CI Summary / Quality Gate"}]}}]}' |
       gh api --method POST "repos/${REPO}/rulesets" --input - >/dev/null
   elif [[ "$count" == 1 ]]; then
     ruleset_id=$(jq -er '.[0].id | select(type == "number" and . > 0)' <<<"$matching")
@@ -286,7 +286,7 @@ if [[ "$CONFIGURE_GOVERNANCE" == true ]]; then
         .parameters.require_code_owner_review == true and .parameters.require_last_push_approval == true and
         .parameters.required_approving_review_count >= 1 and .parameters.required_review_thread_resolution == true) and
       any(.rules[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy == true and
-        any(.parameters.required_status_checks[]; .context == "ci-success"))
+        any(.parameters.required_status_checks[]; .context == "CI Summary / Quality Gate"))
     ' <<<"$ruleset" >/dev/null || { echo "Existing branch ruleset differs from the required protection." >&2; exit 1; }
   else
     echo "Ambiguous branch ruleset." >&2; exit 1

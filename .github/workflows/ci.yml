@@ -11,15 +11,13 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
-  security-events: write
 
 env:
   TF_VERSION: "1.9.5"
 
 jobs:
   ci-controller:
-    name: CI Controller / Change Discovery and Selection
+    name: Discovery & Configuration
     runs-on: ubuntu-latest
     outputs:
       modules: ${{ steps.discover.outputs.modules }}
@@ -43,6 +41,8 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          jq -e 'type == "array" and all(.[]; type == "string" and startswith("modules/")) and
+            length == (unique | length)' <<<"$MODULES" >/dev/null
           printf 'modules_count=%s\n' "$(jq 'length' <<<"$MODULES")" >>"$GITHUB_OUTPUT"
           if [[ "$EVENT" == pull_request || "$EVENT" == push ]]; then
             reason="Changed modules selected from the event diff."
@@ -51,15 +51,6 @@ jobs:
           fi
           printf 'modules_reason=%s\n' "$reason" >>"$GITHUB_OUTPUT"
 
-  preflight-configuration:
-    name: Preflight / Configuration
-    needs: ci-controller
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout configuration
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - name: Install configuration dependencies
-        run: python -m pip install -r scripts/ci-requirements.txt
       - name: Enforce State writer policy
         run: python scripts/state_writer_inventory.py
       - name: Validate offline runtime target
@@ -68,8 +59,7 @@ jobs:
         run: bash scripts/validate-domain-config.sh
 
   preflight-format:
-    name: Preflight / Format and Lint
-    needs: ci-controller
+    name: Format & Lint
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Terraform sources
@@ -92,8 +82,11 @@ jobs:
         run: tflint --config "${{ github.workspace }}/.tflint.hcl" --recursive --force
 
   preflight-secrets:
-    name: Preflight / Secret Scan
-    needs: ci-controller
+    name: Secret Scan
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout history
@@ -107,22 +100,28 @@ jobs:
           GITLEAKS_VERSION: "8.30.1"
 
   technical-python:
-    name: Technical Validation / Python Tests
-    needs: [preflight-configuration, preflight-format, preflight-secrets]
+    name: Python Tests
+    needs: [ci-controller, preflight-format, preflight-secrets]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Python sources
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/ci-requirements.txt
       - name: Install test dependencies
         run: python -m pip install -r scripts/ci-requirements.txt
       - name: Run script tests
-        run: python -m unittest discover -s scripts/tests -p "test_*.py"
+        run: python -m unittest discover -b -s scripts/tests -p "test_*.py"
       - name: Run repository tests
-        run: python -m unittest discover -s tests -p "test_*.py"
+        run: python -m unittest discover -b -s tests -p "test_*.py"
 
   technical-roots:
-    name: Technical Validation / Terraform Roots
-    needs: [preflight-configuration, preflight-format, preflight-secrets]
+    name: Terraform Roots
+    needs: [ci-controller, preflight-format, preflight-secrets]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Terraform roots
@@ -132,12 +131,20 @@ jobs:
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/ci-requirements.txt
       - name: Install rollout test dependencies
         run: python -m pip install -r scripts/ci-requirements.txt
-      - name: Validate saved-plan guards
+      - name: Validate native saved-plan rejection
         run: |
+          set -euo pipefail
           export SECURE_ROLLOUT_TEST_TERRAFORM="$(command -v terraform)"
-          python -m unittest discover -s tests -p "test_secure_rollout.py"
+          test -x "$SECURE_ROLLOUT_TEST_TERRAFORM"
+          PYTHONPATH=tests python -m unittest -b test_secure_rollout.SecureRolloutTest.test_real_terraform_rejects_stale_and_foreign_saved_plan
       - name: Initialize, validate, and test all locked roots
         run: |
           set -euo pipefail
@@ -149,9 +156,9 @@ jobs:
           done
 
   technical-modules:
-    name: Technical Validation / Module Matrix
-    needs: [ci-controller, preflight-configuration, preflight-format, preflight-secrets]
-    if: (github.event_name != 'pull_request' && github.event_name != 'push') || needs.ci-controller.outputs.modules != '[]'
+    name: Module Tests
+    needs: [ci-controller, preflight-format, preflight-secrets]
+    if: needs.ci-controller.outputs.modules != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -179,8 +186,12 @@ jobs:
           fi
         working-directory: ${{ matrix.module }}
   security-infrastructure:
-    name: Security Validation / Infrastructure Scan
-    needs: [preflight-configuration, preflight-format, preflight-secrets]
+    name: Infrastructure Scan
+    needs: [ci-controller, preflight-format, preflight-secrets]
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout infrastructure
@@ -197,7 +208,6 @@ jobs:
     name: CI Summary / Quality Gate
     needs:
       - ci-controller
-      - preflight-configuration
       - preflight-format
       - preflight-secrets
       - technical-python
@@ -211,28 +221,60 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           MODULE_COUNT: ${{ needs.ci-controller.outputs.modules_count }}
+          MODULES: ${{ needs.ci-controller.outputs.modules }}
+          EVENT: ${{ github.event_name }}
           MODULE_REASON: ${{ needs.ci-controller.outputs.modules_reason }}
         run: |
           set -euo pipefail
-          failed=$(jq '[.[] | select(.result == "failure" or .result == "cancelled")] | length' <<<"$NEEDS")
-          {
-            echo "## CI quality gate"
-            echo
-            echo "| Process phase | Result |"
-            echo "|---|---|"
-            jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"' <<<"$NEEDS"
-            echo
-            echo "| Module matrix | Selection |"
-            echo "|---|---|"
-            if [[ "${MODULE_COUNT:-0}" -eq 0 ]]; then
-              echo "| Modules | Skipped intentionally: no changed Terraform module was selected. |"
-            else
-              echo "| Modules | ${MODULE_COUNT} selected. ${MODULE_REASON:-Selection supplied by controller.} |"
+          overall=success
+          if ! jq -e '.["ci-controller"].result == "success" and
+            (del(.["technical-modules"]) | all(.[]; .result == "success"))' <<<"$NEEDS" >/dev/null; then
+            overall=failed
+          fi
+          module_result=$(jq -r '.["technical-modules"].result // "missing"' <<<"$NEEDS")
+          selection_valid=false
+          if [[ "$MODULE_COUNT" =~ ^(0|[1-9][0-9]*)$ ]] &&
+            jq -e --arg count "$MODULE_COUNT" 'type == "array" and (length | tostring) == $count and
+              all(.[]; type == "string" and startswith("modules/")) and length == (unique | length)' \
+              <<<"$MODULES" >/dev/null; then
+            selection_valid=true
+          fi
+          if [[ "$selection_valid" != true ]]; then
+            overall=failed
+          elif [[ "$MODULE_COUNT" == 0 ]]; then
+            if [[ "$module_result" != skipped || ( "$EVENT" != push && "$EVENT" != pull_request ) ]]; then
+              overall=failed
             fi
+          elif [[ "$module_result" != success ]]; then
+            overall=failed
+          fi
+          {
+            echo "## CI Quality & Security"
             echo
+            echo "| Job ID | Result |"
+            echo "|---|---|"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result // "missing") |"' <<<"$NEEDS"
+            echo
+            echo "| Module selection | Result |"
+            echo "|---|---|"
+            if [[ "$selection_valid" != true ]]; then
+              echo "| Inventory | Unavailable or invalid |"
+            elif [[ "$MODULE_COUNT" == 0 ]]; then
+              echo "| Inventory | No modules selected |"
+            else
+              echo "| Inventory | $MODULE_COUNT selected. ${MODULE_REASON:-Selection supplied by controller.} |"
+            fi
+            echo "| Module tests | $module_result |"
+            echo "| Quality gate | **$overall** |"
+            echo
+            if [[ "$selection_valid" == true && "$MODULE_COUNT" != 0 ]]; then
+              echo "### Selected modules"
+              echo
+              jq -r '.[] | "- " + @json' <<<"$MODULES"
+            fi
           } >>"$GITHUB_STEP_SUMMARY"
-          [[ "$failed" -eq 0 ]] || {
-            echo "One or more required CI process phases failed or were cancelled."
+          [[ "$overall" == success ]] || {
+            echo "::error::Required CI checks or module selection did not complete successfully."
             exit 1
           }
-          echo "All required CI process phases passed or were intentionally skipped."
+          echo "All required CI checks succeeded; only an empty change-based module matrix may be skipped."

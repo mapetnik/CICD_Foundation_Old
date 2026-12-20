@@ -57,7 +57,7 @@ permissions:
 
 jobs:
   preflight:
-    name: Deployment Preparation
+    name: Resolve & Validate
     runs-on: ubuntu-latest
     outputs:
       requests: ${{ steps.request.outputs.requests }}
@@ -113,7 +113,9 @@ jobs:
           allowed=$(python scripts/deployment_contract.py deployment-selection "$selected_scope" "$profile" "$requested_stack")
           profile_summary=$(jq -r 'to_entries | map(.key + "=" + .value.profile) | join(", ")' <<<"$allowed")
           blocked_reason=""
-          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+          if [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            blocked_reason="Deployment requires a fresh first-attempt run."
+          elif [[ "$GITHUB_REF" != refs/heads/main ]]; then
             blocked_reason="Execution requires main."
           elif [[ "$REF_PROTECTED" != true ]] &&
             [[ "$EVENT" != workflow_dispatch || "$selected_scope" != test ||
@@ -223,7 +225,7 @@ jobs:
           done
 
   preparation:
-    name: State & Resource Groups
+    name: Bootstrap
     needs: preflight
     if: >-
       needs.preflight.result == 'success' &&
@@ -242,166 +244,71 @@ jobs:
       state_writer_queue: ${{ needs.preflight.outputs.provision_queue }}
       operation: ${{ needs.preflight.outputs.operation }}
 
-  foundation-plan:
-    name: Foundation / Plan
+  foundation:
+    name: Foundation
     needs: preflight
-    if: needs.preflight.outputs.blocked_reason == '' && needs.preflight.outputs.foundation != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        request: ${{ fromJSON(needs.preflight.outputs.foundation) }}
+    if: >-
+      ${{ needs.preflight.result == 'success' && needs.preflight.outputs.blocked_reason == '' && needs.preflight.outputs.foundation != '[]' }}
     permissions:
       contents: read
       actions: read
       attestations: write
       id-token: write
-    uses: ./.github/workflows/terraform-plan.yml
+    uses: ./.github/workflows/terraform-wave.yml
     secrets: inherit
     with:
-      runner_target: ${{ toJSON(fromJSON(needs.preflight.outputs.requests)[matrix.request].runner_target) }}
-      scope: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].env }}
-      stack: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].domain }}
+      selection: ${{ needs.preflight.outputs.foundation }}
+      requests: ${{ needs.preflight.outputs.requests }}
+      operation: ${{ needs.preflight.outputs.operation }}
       region: ${{ inputs.region || 'all' }}
       component: ${{ inputs.component || 'all' }}
-      github_environment: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].github_plan_environment }}
-      state_writer_queue: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].state_writer_queue }}
 
-  foundation-apply:
-    name: Foundation / Apply
-    needs: [preflight, foundation-plan]
-    if: ${{ !cancelled() && needs.preflight.outputs.operation == 'apply' && needs.foundation-plan.result == 'success' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        request: ${{ fromJSON(needs.preflight.outputs.foundation) }}
-    permissions:
-      contents: read
-      actions: read
-      attestations: read
-      id-token: write
-    uses: ./.github/workflows/terraform-apply.yml
-    secrets: inherit
-    with:
-      runner_target: ${{ toJSON(fromJSON(needs.preflight.outputs.requests)[matrix.request].runner_target) }}
-      scope: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].env }}
-      stack: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].domain }}
-      region: ${{ inputs.region || 'all' }}
-      component: ${{ inputs.component || 'all' }}
-      github_environment: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].github_apply_environment }}
-      state_writer_queue: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].state_writer_queue }}
-
-  tenant-plan-2:
-    name: Tenant / Plan
-    needs: [preflight, foundation-plan, foundation-apply]
-    if: ${{ !cancelled() && needs.preflight.outputs.blocked_reason == '' && needs.preflight.outputs.tenant_dependent != '[]' && (needs.preflight.outputs.foundation == '[]' || (needs.foundation-plan.result == 'success' && (needs.preflight.outputs.operation == 'plan' || needs.foundation-apply.result == 'success'))) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        request: ${{ fromJSON(needs.preflight.outputs.tenant_dependent) }}
+  tenant-services:
+    name: Tenant Services
+    needs: [preflight, foundation]
+    if: >-
+      ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.blocked_reason == '' && needs.preflight.outputs.tenant_dependent != '[]' && (needs.preflight.outputs.foundation == '[]' || needs.foundation.result == 'success') }}
     permissions:
       contents: read
       actions: read
       attestations: write
       id-token: write
-    uses: ./.github/workflows/terraform-plan.yml
+    uses: ./.github/workflows/terraform-wave.yml
     secrets: inherit
     with:
-      runner_target: ${{ toJSON(fromJSON(needs.preflight.outputs.requests)[matrix.request].runner_target) }}
-      scope: tenant
-      stack: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].domain }}
+      selection: ${{ needs.preflight.outputs.tenant_dependent }}
+      requests: ${{ needs.preflight.outputs.requests }}
+      operation: ${{ needs.preflight.outputs.operation }}
       region: all
       component: all
-      github_environment: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].github_plan_environment }}
-      state_writer_queue: single
 
-  tenant-apply-2:
-    name: Tenant / Apply
-    needs: [preflight, tenant-plan-2]
-    if: ${{ !cancelled() && needs.preflight.outputs.operation == 'apply' && needs.tenant-plan-2.result == 'success' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        request: ${{ fromJSON(needs.preflight.outputs.tenant_dependent) }}
-    permissions:
-      contents: read
-      actions: read
-      attestations: read
-      id-token: write
-    uses: ./.github/workflows/terraform-apply.yml
-    secrets: inherit
-    with:
-      runner_target: ${{ toJSON(fromJSON(needs.preflight.outputs.requests)[matrix.request].runner_target) }}
-      scope: tenant
-      stack: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].domain }}
-      github_environment: tenant
-      state_writer_queue: single
-
-  azure-plan-2:
-    name: Workloads / Plan
-    needs: [preflight, foundation-plan, foundation-apply, tenant-plan-2, tenant-apply-2]
+  workloads:
+    name: Workloads
+    needs: [preflight, foundation, tenant-services]
     if: >-
-      ${{ !cancelled() &&
-          needs.preflight.outputs.blocked_reason == '' &&
-          needs.preflight.outputs.azure_dependent != '[]' &&
-          (needs.preflight.outputs.foundation == '[]' ||
-            (needs.foundation-plan.result == 'success' && (needs.preflight.outputs.operation == 'plan' || needs.foundation-apply.result == 'success'))) &&
-          (needs.preflight.outputs.tenant_dependent == '[]' ||
-            (needs.tenant-plan-2.result == 'success' && (needs.preflight.outputs.operation == 'plan' || needs.tenant-apply-2.result == 'success'))) }}
-    strategy:
-      fail-fast: false
-      matrix:
-        request: ${{ fromJSON(needs.preflight.outputs.azure_dependent) }}
+      ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.blocked_reason == '' && needs.preflight.outputs.azure_dependent != '[]' && (needs.preflight.outputs.foundation == '[]' || needs.foundation.result == 'success') && (needs.preflight.outputs.tenant_dependent == '[]' || needs.tenant-services.result == 'success') }}
     permissions:
       contents: read
       actions: read
       attestations: write
       id-token: write
-    uses: ./.github/workflows/terraform-plan.yml
+    uses: ./.github/workflows/terraform-wave.yml
     secrets: inherit
     with:
-      runner_target: ${{ toJSON(fromJSON(needs.preflight.outputs.requests)[matrix.request].runner_target) }}
-      scope: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].env }}
-      stack: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].domain }}
+      selection: ${{ needs.preflight.outputs.azure_dependent }}
+      requests: ${{ needs.preflight.outputs.requests }}
+      operation: ${{ needs.preflight.outputs.operation }}
       region: ${{ inputs.region || 'all' }}
       component: ${{ inputs.component || 'all' }}
-      github_environment: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].github_plan_environment }}
-      state_writer_queue: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].state_writer_queue }}
-
-  azure-apply-2:
-    name: Workloads / Apply
-    needs: [preflight, azure-plan-2]
-    if: ${{ !cancelled() && needs.preflight.outputs.operation == 'apply' && needs.azure-plan-2.result == 'success' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        request: ${{ fromJSON(needs.preflight.outputs.azure_dependent) }}
-    permissions:
-      contents: read
-      actions: read
-      attestations: read
-      id-token: write
-    uses: ./.github/workflows/terraform-apply.yml
-    secrets: inherit
-    with:
-      runner_target: ${{ toJSON(fromJSON(needs.preflight.outputs.requests)[matrix.request].runner_target) }}
-      scope: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].env }}
-      stack: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].domain }}
-      region: ${{ inputs.region || 'all' }}
-      component: ${{ inputs.component || 'all' }}
-      github_environment: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].github_apply_environment }}
-      state_writer_queue: ${{ fromJSON(needs.preflight.outputs.requests)[matrix.request].state_writer_queue }}
 
   summary:
-    name: Deployment Summary
+    name: Deployment Result
     needs:
       - preflight
       - preparation
-      - foundation-plan
-      - foundation-apply
-      - tenant-plan-2
-      - tenant-apply-2
-      - azure-plan-2
-      - azure-apply-2
+      - foundation
+      - tenant-services
+      - workloads
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -425,6 +332,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
+          jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate | jq -cs '[.[].jobs[]]')
           failed=$(jq '[.[] | select(.result == "failure" or .result == "cancelled")] | length' <<<"$NEEDS")
           overall="success"
           [[ "$failed" -eq 0 ]] || overall="failed"
@@ -441,17 +349,29 @@ jobs:
           elif [[ "$OPERATION" == plan || "$OPERATION" == apply ]]; then
             for phase in foundation tenant-dependent azure-dependent; do
               case "$phase" in
-                foundation) output=foundation; plan_job=foundation-plan; apply_job=foundation-apply ;;
-                tenant-dependent) output=tenant_dependent; plan_job=tenant-plan-2; apply_job=tenant-apply-2 ;;
-                azure-dependent) output=azure_dependent; plan_job=azure-plan-2; apply_job=azure-apply-2 ;;
+                foundation) output=foundation; wave_job=foundation ;;
+                tenant-dependent) output=tenant_dependent; wave_job=tenant-services ;;
+                azure-dependent) output=azure_dependent; wave_job=workloads ;;
               esac
               if jq -e --arg output "$output" '.preflight.outputs[$output] | fromjson | length > 0' <<<"$NEEDS" >/dev/null; then
-                [[ "$(jq -r --arg job "$plan_job" '.[$job].result' <<<"$NEEDS")" == success ]] || overall="failed"
-                if [[ "$OPERATION" == apply ]]; then
-                  [[ "$(jq -r --arg job "$apply_job" '.[$job].result' <<<"$NEEDS")" == success ]] || overall="failed"
-                fi
+                [[ "$(jq -r --arg job "$wave_job" '.[$job].result' <<<"$NEEDS")" == success ]] || overall="failed"
               fi
             done
+            if [[ "$overall" == success && -z "$BLOCKED_REASON" ]]; then
+              # Check concrete leaf execution as well as the reusable wave result.
+              # A skipped or missing PLAN/APPLY is never a successful deployment.
+              if ! jq -e --arg operation "$OPERATION" --argjson needs "$NEEDS" '
+                . as $jobs |
+                ($needs.preflight.outputs.requests | fromjson | keys) as $requests |
+                all($requests[]; . as $request |
+                  all((if $operation == "apply" then ["Plan", "Apply"] else ["Plan"] end)[];
+                    ($request + "/" + . | gsub("/"; " / ")) as $leaf |
+                    [$jobs[] | select(.name == $leaf or (.name | endswith(" / " + $leaf)))] |
+                    length == 1 and .[0].conclusion == "success"))
+              ' <<<"$jobs" >/dev/null; then
+                overall="failed"
+              fi
+            fi
           else
             overall="failed"
           fi
@@ -495,13 +415,12 @@ jobs:
             echo "| Job | Result | Duration |"
             echo "|---|---|---:|"
           } >>"$GITHUB_STEP_SUMMARY"
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" --paginate |
-            jq -r --arg summary "Deployment Summary" '
-              .jobs[]
+          jq -r --arg summary "Deployment Result" '
+              .[]
               | select(.name != $summary)
               | (if .started_at and .completed_at then
                    ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601) | tostring) + "s"
                  else "-" end) as $duration
               | "| \(.name) | \(.conclusion // .status) | \($duration) |"
-            ' >>"$GITHUB_STEP_SUMMARY"
+            ' <<<"$jobs" >>"$GITHUB_STEP_SUMMARY"
           [[ "$overall" == success || "$overall" == authorization-required ]]

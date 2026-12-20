@@ -1,0 +1,264 @@
+# ==============================================================================
+# === TENANT - GOVERNANCE (PRIVILEGED STACK: governance)                     ===
+# === Purpose: Declare management groups, Azure Policy and compliance.       ===
+# ==============================================================================
+
+governance:
+  enabled: false # Master switch | Options: false, true (requires operator authorization)
+
+  # ---------------------------------------------------------------------------
+  # --- 1. Management Group Hierarchy                                       ---
+  # ---------------------------------------------------------------------------
+  management_groups:
+    enabled: false # Hierarchy switch | Options: false, true
+    id_prefix: "" # Optional organization prefix; set before creation or use explicit group IDs
+    groups:
+      organization:
+        enabled: false # Group switch | Options: false, true
+        existing: false # Lookup instead of create | Options: false, true
+        display_name: Organization # Friendly display name
+        level: 1 # Relative hierarchy depth | Options: 1-6
+        parent: root # Level one uses the existing tenant root
+      platform:
+        enabled: false
+        existing: false
+        display_name: Platform
+        level: 2
+        parent: organization
+      connectivity:
+        enabled: false
+        existing: false
+        display_name: Connectivity
+        level: 3
+        parent: platform
+      identity:
+        enabled: false
+        existing: false
+        display_name: Identity
+        level: 3
+        parent: platform
+      management:
+        enabled: false
+        existing: false
+        display_name: Management
+        level: 3
+        parent: platform
+      security:
+        enabled: false
+        existing: false
+        display_name: Security
+        level: 3
+        parent: platform
+      landing-zones:
+        enabled: false
+        existing: false
+        display_name: Landing Zones
+        level: 2
+        parent: organization
+      corp:
+        enabled: false
+        existing: false
+        display_name: Corporate
+        level: 3
+        parent: landing-zones
+      online:
+        enabled: false
+        existing: false
+        display_name: Online
+        level: 3
+        parent: landing-zones
+      local:
+        enabled: false # Azure Local hybrid landing zones
+        existing: false
+        display_name: Local
+        level: 3
+        parent: landing-zones
+      sovereign:
+        enabled: false # Optional segmentation parent (organization-specific extension)
+        existing: false
+        display_name: Sovereign
+        level: 3
+        parent: landing-zones
+      confidential-corp:
+        enabled: false
+        existing: false
+        display_name: Confidential Corp
+        level: 4
+        parent: sovereign
+      confidential-online:
+        enabled: false
+        existing: false
+        display_name: Confidential Online
+        level: 4
+        parent: sovereign
+      public:
+        enabled: false
+        existing: false
+        display_name: Public
+        level: 4
+        parent: sovereign
+      decommissioned:
+        enabled: false # Retirement holding group; does not cancel subscriptions
+        existing: false
+        display_name: Decommissioned
+        level: 2
+        parent: organization
+      sandboxes:
+        enabled: false
+        existing: false
+        display_name: Sandboxes
+        level: 2
+        parent: organization
+    subscription_associations:
+      enabled: false # Placement switch | Also requires independent operator authorization
+      assignments: {} # Stable key: {enabled, management_group, subscription_id}
+
+  # ---------------------------------------------------------------------------
+  # --- 2. Azure Policy Catalog and Definitions                              ---
+  # ---------------------------------------------------------------------------
+  policies:
+    enabled: false # Policy switch | Options: false, true
+    # Public built-in policy IDs are stable catalog references, not tenant IDs.
+    catalog:
+      allowed-locations:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policyDefinitions/e56962a6-4747-49cd-b67b-bf8b01975c4c
+      allowed-vm-skus:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policyDefinitions/cccc23c7-8427-4f53-ad12-b6a63eb452b3
+      storage-no-shared-key:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policyDefinitions/fd9903f1-38c2-4d36-8e44-5c1c20c561e8
+        # Audit Shared Key access, excluding applicable Databricks accounts.
+      storage-network-restrictions:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policyDefinitions/f0308946-498a-43fd-8d44-a75b47cd2aef
+        # Audit network restrictions, excluding applicable Red Hat OpenShift accounts.
+      mcsb:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policySetDefinitions/1f3afdf9-d0c9-4c3d-847f-89da613e70a8
+      cis-azure-2:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policySetDefinitions/06f19060-9e68-4070-92ca-f15cc126059e
+      nist-800-53-rev5:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policySetDefinitions/179d1daa-458f-4e47-8086-2a68d0d6c38f
+      soc2:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policySetDefinitions/4054785f-702b-4a98-9215-009cbd58b141
+      sovereignty-global:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policySetDefinitions/c1cbff38-87c0-4b9f-9f70-035c7a3b5523
+      sovereignty-confidential:
+        enabled: false
+        definition_id: /providers/Microsoft.Authorization/policySetDefinitions/03de05a4-c324-4ccd-882f-a814ea8ab9ea
+    # Add built-in initiatives using their policySetDefinitions ARM IDs.
+    definitions:
+      audit-cost-center:
+        enabled: false
+        management_group: organization
+        display_name: Audit missing cost center tag
+        description: Audit resources missing the cost center tag.
+        mode: Indexed # Options depend on the policy rule and resource types
+        metadata:
+          category: Tags
+        rule:
+          if:
+            field: "tags['cost_center']"
+            exists: "false"
+          then:
+            effect: Audit
+    initiatives:
+      resource-baseline:
+        enabled: false
+        management_group: organization
+        display_name: Resource Governance Baseline
+        description: Evaluate regional placement and cost center tagging.
+        policies:
+          locations:
+            policy: allowed-locations
+            parameters:
+              listOfAllowedLocations:
+                value: [westeurope, northeurope]
+          cost-center:
+            policy: audit-cost-center
+
+    # -------------------------------------------------------------------------
+    # --- 3. Policy Targets and Assignments                                   ---
+    # -------------------------------------------------------------------------
+    targets: {} # Stable key: {enabled, id}; explicit subscription or resource group ARM ID
+    assignments:
+      resource-baseline:
+        enabled: false
+        target: corp # Management group or explicit target key
+        policy: resource-baseline # Catalog, definition or initiative key
+        display_name: Resource Governance Baseline
+        description: Evaluate resource compliance before enforcement.
+        enforce: false # Options: false (evaluate), true (enforce)
+        managed_identity: false # Required for Modify or DeployIfNotExists when applicable
+      storage-shared-key:
+        enabled: false
+        target: corp
+        policy: storage-no-shared-key
+        display_name: Storage Shared Key Access
+        description: Evaluate Shared Key access on supported storage accounts.
+        enforce: false
+        managed_identity: false
+        parameters:
+          effect:
+            value: Audit
+      mcsb-baseline:
+        enabled: false
+        target: corp
+        policy: mcsb
+        display_name: Microsoft Cloud Security Benchmark
+        description: Evaluate Azure security benchmark compliance.
+        enforce: false
+        managed_identity: false
+      sovereign-corp:
+        enabled: false
+        target: corp
+        policy: sovereignty-global
+        display_name: Sovereignty Baseline - Corporate
+        description: Evaluate sovereign controls for Corporate workloads.
+        enforce: false
+        managed_identity: false
+        parameters:
+          listOfAllowedLocations:
+            value: [westeurope, northeurope] # Example only; replace with approved locations.
+      sovereign-online:
+        enabled: false
+        target: online
+        policy: sovereignty-global
+        display_name: Sovereignty Baseline - Online
+        description: Evaluate sovereign controls for Online workloads.
+        enforce: false
+        managed_identity: false
+        parameters:
+          listOfAllowedLocations:
+            value: [westeurope, northeurope] # Example only; replace with approved locations.
+      confidential-corp:
+        enabled: false
+        target: confidential-corp
+        policy: sovereignty-confidential
+        display_name: Sovereignty Baseline - Confidential Corp
+        description: Evaluate sovereign controls for Confidential Corp workloads.
+        enforce: false
+        managed_identity: false
+        parameters:
+          listOfAllowedLocations:
+            value: [westeurope, northeurope] # Example only; replace with approved locations.
+      confidential-online:
+        enabled: false
+        target: confidential-online
+        policy: sovereignty-confidential
+        display_name: Sovereignty Baseline - Confidential Online
+        description: Evaluate sovereign controls for Confidential Online workloads.
+        enforce: false
+        managed_identity: false
+        parameters:
+          listOfAllowedLocations:
+            value: [westeurope, northeurope] # Example only; replace with approved locations.
+    # Assignment names are stable, lowercase, and limited to 24 characters.
+    exemptions: {} # Stable key: {enabled, assignment, target, category, description, expires_on}
+    remediations: {} # Stable key: {enabled, assignment, rbac_verified, policy_definition_reference_id}
